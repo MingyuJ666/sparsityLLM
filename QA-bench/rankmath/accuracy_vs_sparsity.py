@@ -15,92 +15,11 @@ import matplotlib.pyplot as plt
 from scipy import stats
 from vllm import LLM, SamplingParams
 
-# Import answer matching tools
+# Import local experiment helpers
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(current_dir)
+from hard import compute_sample_sparsity
 from math_equivalence import is_equiv, get_answer
-
-def compute_sparsity_metrics(hidden_state):
-    """Compute sparsity metrics (following standard definitions)"""
-    h = hidden_state.squeeze()
-    hidden_dim = h.shape[0]
-    
-    # Convert to float32 to avoid numerical overflow
-    h = h.float()
-    
-    # Check and handle abnormal values
-    if torch.isnan(h).any() or torch.isinf(h).any():
-        print("Warning: hidden state contains NaN or Inf, using default values")
-        return {
-            'l1_norm': 0.0,
-            'top10pct_ratio': 0.0
-        }
-    
-    abs_h = h.abs()
-    
-    # L1 Norm (standard: sum of absolute values)
-    l1_norm = abs_h.sum().item()
-    
-    # Top-10% Energy Ratio (standard: based on L2 energy)
-    total_energy = (abs_h ** 2).sum().item()
-    
-    # Check if total_energy is valid
-    if total_energy == 0 or np.isnan(total_energy) or np.isinf(total_energy):
-        print(f"Warning: total_energy abnormal = {total_energy}, using default values")
-        return {
-            'l1_norm': l1_norm,
-            'top10pct_ratio': 0.0
-        }
-    
-    top10pct_k = max(1, int(hidden_dim * 0.10))
-    # Get top-K by absolute value, then square and sum
-    top10pct_energy = (abs_h.topk(top10pct_k).values ** 2).sum().item()
-    top10pct_ratio = top10pct_energy / total_energy
-    
-    # Check result
-    if np.isnan(top10pct_ratio) or np.isinf(top10pct_ratio):
-        print(f"Warning: top10pct_ratio = {top10pct_ratio}, using default value")
-        top10pct_ratio = 0.0
-    
-    return {
-        'l1_norm': l1_norm,
-        'top10pct_ratio': top10pct_ratio
-    }
-
-def get_last_hidden_state(model, tokenizer, text, device):
-    """Get the hidden state of the last token"""
-    inputs = tokenizer(
-        text,
-        return_tensors="pt",
-        truncation=True,
-        max_length=2048
-    )
-    inputs = {k: v.to(device) for k, v in inputs.items()}
-    
-    with torch.no_grad():
-        outputs = model(**inputs, output_hidden_states=True)
-        
-        if hasattr(outputs, 'hidden_states') and outputs.hidden_states is not None:
-            last_layer_hidden_state = outputs.hidden_states[-1]
-        else:
-            raise AttributeError("Cannot find hidden states")
-        
-        attention_mask = inputs.get('attention_mask')
-        if attention_mask is not None:
-            seq_lengths = attention_mask.sum(dim=1) - 1 
-            batch_size = last_layer_hidden_state.size(0)
-            
-            last_token_states = last_layer_hidden_state[
-                torch.arange(batch_size), 
-                seq_lengths
-            ]
-        else:
-            last_token_states = last_layer_hidden_state[:, -1, :]
-        
-        if last_token_states.size(0) == 1:
-            last_token_states = last_token_states.squeeze(0)
-    
-    return last_token_states.detach().clone()
 
 def setup_environment():
     """Clean environment variables that might cause issues"""
@@ -385,11 +304,9 @@ def main():
         # is_equiv automatically extracts answer from generated_text and compares with ground_truth_answer
         is_correct = is_equiv(generated_text, ground_truth_answer, verbose=False)
         
-        # Compute sparsity (using prompt's hidden state)
+        # Score the CoT response above and measure sparsity with hard.py's direct-answer prompt.
         try:
-            prompt = all_prompts[i]
-            hidden_state = get_last_hidden_state(model, tokenizer, prompt, device)
-            metrics = compute_sparsity_metrics(hidden_state)
+            metrics = compute_sample_sparsity(model, tokenizer, dataset[sample_id], device)
             
             result = {
                 'sample_id': sample_id,
@@ -397,7 +314,8 @@ def main():
                 'is_correct': is_correct,
                 'generated_text': generated_text,
                 'ground_truth': ground_truth_answer,
-                **metrics
+                'l1_norm': metrics['l1_norm'],
+                'top10pct_ratio': metrics['top10pct_ratio'],
             }
             
             results_by_level[level].append(result)
