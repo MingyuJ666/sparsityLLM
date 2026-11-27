@@ -6,6 +6,8 @@ This repository contains the code for [**Farther the Shift, Sparser the Represen
 
 This repository investigates the relationship between **hidden state sparsity** and model behavior in Large Language Models (LLMs). We study how sparsity patterns correlate with task difficulty, reasoning depth, and out-of-distribution (OOD) generalization.
 
+**Under implicit reasoning, where models are asked to give only the final answer, harder questions tend to elicit sparser final-layer representations.** 
+
 ## Overview
 
 | Module | Purpose |
@@ -132,6 +134,8 @@ Prompting strategies:
 - `few-shot`: Random few-shot examples
 - `curriculum`: Sparsity-ranked examples (easy→hard)
 - `auto-shot`: Semantic similarity retrieval
+
+When reproducing the implicit-reasoning results with Qwen3, **keep thinking mode disabled**.
 
 
 
